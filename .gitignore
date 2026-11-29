@@ -1,0 +1,4 @@
+logs/
+jarvis/data/memory/*.json
+__pycache__/
+.venv/

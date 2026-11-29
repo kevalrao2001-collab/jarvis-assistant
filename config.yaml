@@ -1,0 +1,112 @@
+# ==============================================================
+#  JARVIS — local voice-first assistant configuration
+# ==============================================================
+assistant:
+  name: "Jarvis"
+  # Who you are / how Jarvis addresses you
+  user_name: "boss"
+  # How proactive Jarvis should be: 0 (passive) .. 1.0 (very chatty)
+  proactivity: 0.6
+  language: "en"
+
+llm:
+  host: "http://localhost:11434"
+  # --- models (must be pulled already: `ollama list`) ---
+  # Core brain. Must support tool calling (qwen2.5, llama3.1, mistral...).
+  # On CPU-only laptops qwen2.5:3b is the sweet spot for voice latency;
+  # switch to qwen2.5:7b for smarter answers when speed matters less.
+  brain_model: "qwen2.5:3b"
+  # Faster, lighter model for short confirmations/trivia/reflection
+  quick_model: "qwen2.5:3b"
+  embedding_model: "bge-m3"
+  vision_model: "llava:latest"
+  # Optional: use the vision model to 'see' the screen (screenshot description)
+  vision_enabled: true
+  temperature: 0.7
+  max_history_turns: 12           # conversation turns kept in context
+  top_k: 40
+  top_p: 0.9
+  timeouts:
+    chat: 240
+    embed: 60
+
+# ---------------- Audio ----------------
+audio:
+  input_device: -1                # -1 = default mic
+  sample_rate: 16000              # whisper/oww prefer 16k mono
+  silence_seconds: 0.8            # seconds of silence = end of utterance
+  max_utterance_seconds: 20
+  vad_threshold: 0.03             # RMS energy gate (0..1)
+  vad_chunk_ms: 32
+
+tts:
+  # Priority list of engines (first working one wins):
+  #   edge  -> cloud, natural (needs internet)
+  #   piper -> local neural, needs a voice model
+  #   sapi  -> Windows built-in voice, always works offline
+  engines: ["edge", "piper", "sapi"]
+  edge_voice: "en-US-ChristopherNeural"   # try en-US-GuyNeural / en-GB-ThomasNeural
+  edge_rate_pct: -4               # % speed adjustment
+  piper_voice: "C:/Users/keval/.local/share/piper/en_US-lessac-medium.onnx"
+  volume: 1.0
+  interrupt_on_speech: true       # talk-over-Jarvis to cut him off
+
+stt:
+  model: "small"                  # tiny/base/small/medium — bigger=better+slower (CPU)
+  device: "cpu"
+  compute_type: "int8"
+  language: null                  # null = auto-detect
+
+wake:
+  enabled: true
+  # "hey jarvis" | "alexa" | "hey mycroft" | "hey rhasspy" | "weather" | "timer"
+  word: "hey jarvis"
+  sensitivity: 0.5                # 0..1 lower = easier to trigger
+  cooldown_seconds: 3
+
+hotkeys:
+  listen: "alt+space"             # push-to-talk / toggle listening
+  interrupt: "alt+q"              # stop Jarvis speaking immediately
+  mute: "alt+m"                   # toggle mic mute
+
+# ---------------- proactive engine ----------------
+proactive:
+  poll_seconds: 20                # how often Jarvis checks triggers
+  min_quiet_seconds: 90           # min time after last speech before Jarvis butts in
+  morning_briefing: "09:30"
+  evening_recap: "22:00"
+  remind_idle: true               # nudge when you've been idle a long time
+  idle_check_after_min: 45
+  watch_battery: true
+  low_battery_min: 25
+  watch_disk: true
+  low_disk_gb: 10
+  watch_cpu: false
+  high_cpu_minutes: 5
+  high_cpu_threshold: 85
+  auto_suggestions: true          # propose actions after completed tasks
+
+# ---------------- skills ----------------
+skills:
+  shell_enabled: true
+  # Shell commands allowed without confirm (policy engine can block anyway)
+  shell_confirm_unsafe: true      # ask before running potentially dangerous commands
+  web_search: "duckduckgo"
+  weather_location: null          # null = auto (IP)
+  screenshot_dir: "C:/Users/keval/OneDrive/Desktop/jarvis/jarvis/data"
+  apps:
+    browser: ["chrome", "C:/Program Files/Google/Chrome/Application/chrome.exe", "msedge", "firefox"]
+    editor: ["code", "notepad", "notepad++"]
+    terminal: ["pwsh", "cmd", "windows terminal"]
+
+# ---------------- memory ----------------
+memory:
+  data_dir: "C:/Users/keval/OneDrive/Desktop/jarvis/jarvis/data/memory"
+  longterm_topk: 4                # how many recalled memories to inject
+  facts_file: "facts.json"
+
+# ---------------- ui ----------------
+ui:
+  console: true                   # rich status console
+  hud: true                       # always-on-top tkinter overlay
+  show_transcripts: true
