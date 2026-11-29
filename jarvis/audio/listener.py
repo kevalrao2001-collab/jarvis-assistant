@@ -62,8 +62,14 @@ class Listener:
             cooldown_seconds=wake_cfg.cooldown_seconds,
         ) if wake_cfg.enabled and config.get_typed("wake.enabled", True) else None
 
-        self.silence_seconds = config.get_typed("audio.silence_seconds", 0.8)
-        self.max_seconds = config.get_typed("audio.max_utterance_seconds", 20)
+        self.silence_seconds = config.get_typed("audio.silence_seconds", 1.0)
+        # Absolute floor for "silence"; the effective gate is lifted to the
+        # midpoint between the quietest and loudest levels heard this turn so
+        # a noisy room can't keep the mic open indefinitely.
+        self.silence_rms = config.get_typed("audio.silence_rms", 0.02)
+        self.max_seconds = config.get_typed("audio.max_utterance_seconds", 10)
+        self._peak_rms = 0.0
+        self._min_rms = float("inf")
 
         self._thread = threading.Thread(target=self._run, name="listener", daemon=True)
         self._on_text = None
@@ -96,6 +102,8 @@ class Listener:
         if not enabled:
             self._capture_armed = False
             self._utterance = np.zeros(0, dtype=np.int16)
+            self._peak_rms = 0.0
+            self._min_rms = float("inf")
 
     def toggle_mute(self):
         self.set_enabled(not self._enabled)
@@ -121,9 +129,11 @@ class Listener:
         self._utterance = np.zeros(0, dtype=np.int16)
         self._silence = 0.0
         self._recorded_speech = 0.0
+        self._peak_rms = 0.0
+        self._min_rms = float("inf")
         self.state.set("listening", True)
         self.bus.emit("listener:capture", source=source)
-        log.info("recording (source=%s)", source)
+        log.info("recording (source=%s, silence=%.1fs)", source, self.silence_seconds)
 
     def interrupt_speech(self) -> None:
         """Stops Jarvis talking and starts capturing (barge-in)."""
@@ -200,7 +210,14 @@ class Listener:
             self._record(block, norm)
 
     def _record(self, block: np.ndarray, norm: np.ndarray) -> None:
-        speech = self.vad.is_speech(norm)
+        # Use raw RMS, not the heavily smoothed VAD decision used for barge-in.
+        # The gate adapts to the room: a constant hum is *silence* once real
+        # speech has raised the observed peak.
+        level = float(self.vad.rms(norm))
+        self._peak_rms = max(self._peak_rms, level)
+        self._min_rms = min(self._min_rms, level)
+        gate = max(self.silence_rms, (self._peak_rms + self._min_rms) / 2)
+        speech = level >= gate
         if speech:
             self._silence = 0.0
             self._recorded_speech += len(block) / self.sample_rate
@@ -211,6 +228,8 @@ class Listener:
 
         # Enforce max length
         if len(self._utterance) / self.sample_rate > self.max_seconds:
+            log.info("capture hit %.1fs limit (silence=%.2fs gate=%.3f)",
+                     self.max_seconds, self._silence, gate)
             self._finalize(long=True)
             return
 
@@ -218,6 +237,8 @@ class Listener:
         #  - heard at least a bit of speech AND silence long enough
         ended = self._recorded_speech > 0.25 and self._silence >= self.silence_seconds
         if ended:
+            log.info("silence cutoff after %.2fs (gate=%.3f peak=%.3f)",
+                     self._silence, gate, self._peak_rms)
             self._finalize()
             return
 
@@ -238,6 +259,8 @@ class Listener:
         self._utterance = np.zeros(0, dtype=np.int16)
         self._silence = 0.0
         self._recorded_speech = 0.0
+        self._peak_rms = 0.0
+        self._min_rms = float("inf")
         self.state.set("listening", False)
         self.bus.emit("listener:utterance", seconds=len(audio) / self.sample_rate, truncated=long)
         if self._on_text:

@@ -125,6 +125,63 @@ class LatencyConfigTest(unittest.TestCase):
         self.assertNotIn("required", schema["parameters"])
 
 
+class SilenceCutoffTest(unittest.TestCase):
+    def test_background_hum_does_not_block_silence_cutoff(self):
+        import numpy as np
+        from jarvis.audio.listener import Listener
+        from jarvis.core.bus import EventBus
+
+        cfg = Config({"wake": {"enabled": False}, "audio": {
+            "sample_rate": 16000, "silence_seconds": 1.0,
+            "silence_rms": 0.02, "max_utterance_seconds": 10,
+        }})
+        listener = Listener(cfg, EventBus(), State())
+        listener.begin_capture()
+        finalized: list[bool] = []
+        listener._finalize = lambda long=False: finalized.append(long)
+
+        rng = np.random.default_rng(1)
+        speech = [(rng.normal(0, 0.10, 512) * 32768).astype(np.int16) for _ in range(63)]
+        hum = [(rng.normal(0, 0.06, 512) * 32768).astype(np.int16) for _ in range(63)]
+        blocks = 0
+        for block in speech + hum:
+            blocks += 1
+            listener._record(block, block.astype(np.float32) / 32768.0)
+            if finalized:
+                break
+
+        self.assertEqual(finalized, [False], "must end on silence, not the max-length cap")
+        self.assertLess(blocks * 512 / 16000, 6.0)
+
+
+class PromptSafetyTest(unittest.TestCase):
+    def test_prompt_forbids_raw_json_output(self):
+        from types import SimpleNamespace
+        from jarvis.core.prompt import build_system_prompt
+
+        ctx = SimpleNamespace(
+            config=Config({"assistant": {"name": "Jarvis", "user_name": "boss"}}),
+            memory=None, reminders=None, registry=_FakeRegistry([]),
+        )
+        prompt = build_system_prompt(ctx, tool_names=["get_time"])
+        self.assertIn("Never output raw JSON", prompt)
+        self.assertIn("tool result", prompt)
+        self.assertLess(len(prompt), 900)
+
+    def test_tool_result_is_plain_prose(self):
+        from jarvis.skills.base import Tool
+
+        async def fn():
+            return {"facts": ["likes spicy food", "lives in Pune"]}
+
+        t = Tool(name="list_facts", description="list facts",
+                 parameters={}, function=fn)
+        import asyncio
+        content, _speech, _meta = asyncio.run(t.execute())
+        self.assertNotIn("{", content)
+        self.assertIn("likes spicy food", content)
+
+
 class ShutdownJoinTest(unittest.TestCase):
     def test_shutdown_swallows_keyboard_interrupt(self):
         from jarvis.core.assistant import Assistant

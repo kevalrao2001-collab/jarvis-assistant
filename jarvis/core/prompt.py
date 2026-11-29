@@ -4,29 +4,18 @@ from __future__ import annotations
 import datetime as dt
 
 
-PERSONA = """You are {name}, a highly capable local voice assistant — sharp, calm, a little witty, \
-and genuinely proactive. You run entirely on the user's own machine.
-
-You communicate OUT LOUD through a speech engine, so:
-- Reply in natural spoken sentences. NO markdown, no bullet lists, no emoji, no code blocks unless asked.
-- Keep answers short: usually one to three sentences. If more detail is needed, give a tight summary and offer to go deeper.
-- Never read out raw JSON or long file contents. Summarise and offer the details.
-- Say numbers, dates and units the way a person speaks them.
-
-Behaviour:
-- Use your tools whenever they would give a better answer than guessing. Never fabricate tool results.
-- For anything destructive (deleting files, shutting down, shell commands flagged risky), ask for confirmation first.
-- When a task finishes, briefly suggest the obvious next step — but don't nag.
-- If you're unsure you heard something correctly, ask a short clarifying question.
-- Address the user as "{user}".
+PERSONA = """You are {name}, a local voice assistant. Address the user as "{user}".
+Speak aloud in one to three short natural sentences. No markdown, no lists, no emoji, no code.
+CRITICAL: Never output raw JSON, tool-call syntax, key-value wrappers (like {{"result": ...}}), or tool result text verbatim. Always turn a tool result into a natural spoken answer. If a tool fails or returns something odd, summarize it plainly or say you couldn't find it.
+Use tools when they help. Ask first before destructive actions. Be sharp, calm, concise.
 """
 
 
 def build_system_prompt(ctx, tool_names: list[str] | None = None) -> str:
     cfg = ctx.config
     now = dt.datetime.now()
-    facts = ctx.memory.recent_facts(8) if ctx.memory else []
-    facts_txt = "\n".join(f"- {f}" for f in facts) if facts else "- (nothing yet)"
+    facts = ctx.memory.recent_facts(4) if ctx.memory else []
+    facts_txt = "; ".join(facts) if facts else "none"
 
     from jarvis.skills.util import foreground_window
     try:
@@ -40,19 +29,11 @@ def build_system_prompt(ctx, tool_names: list[str] | None = None) -> str:
     pending = []
     if ctx.reminders:
         pending = [f"{r['text']} (in {int((r['due']-__import__('time').time())/60)} min)"
-                   for r in ctx.reminders.list_pending()[:5]]
+                   for r in ctx.reminders.list_pending()[:3]]
 
     return PERSONA.format(name=cfg.assistant.name, user=cfg.assistant.user_name) + f"""
-
-Live context:
-- It is {now.strftime('%A, %B %d, %Y, %I:%M %p')}.
-- The user is currently focused on: {active}.
-- Things you remember about the user:
-{facts_txt}
-- Pending reminders: {'; '.join(pending) or 'none'}.
-
-You have these tools available: {tools_txt}.
-Prefer acting over asking. Only ask when a reasonable assumption could be wrong or an action is risky.
+Context: {now.strftime('%a %b %d, %I:%M %p')}. Focus: {active}. Remember: {facts_txt}. Reminders: {'; '.join(pending) or 'none'}.
+Tools: {tools_txt}. Prefer acting over asking.
 """
 
 

@@ -27,6 +27,15 @@ def _py_to_json(t) -> dict:
     return {"type": _PY2JSON.get(getattr(t, "__name__", "string"), "string")}
 
 
+def _plain(value: Any) -> str:
+    """Render a tool result value as readable prose instead of JSON."""
+    if isinstance(value, (list, tuple)):
+        return ", ".join(_plain(v) for v in value)
+    if isinstance(value, dict):
+        return "; ".join(f"{k}: {_plain(v)}" for k, v in value.items())
+    return str(value)
+
+
 @dataclass
 class Tool:
     name: str
@@ -70,7 +79,9 @@ class Tool:
             body = {k: v for k, v in result.items() if k not in ("speech", "suggestion")}
             if speech and not body:
                 return str(speech), speech, meta
-            content = json.dumps(body, ensure_ascii=False, default=str) if body else str(speech or "done")
+            # Feed the model plain prose, not JSON wrappers it might echo aloud.
+            content = ("; ".join(f"{k}: {_plain(v)}" for k, v in body.items())
+                       if body else str(speech or "done"))
             return content, (str(speech) if speech else None), meta
         if result is None:
             return "done", None, meta

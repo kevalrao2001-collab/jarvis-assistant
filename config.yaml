@@ -36,8 +36,9 @@ audio:
   input_device: -1                # -1 = default mic
   sample_rate: 16000              # whisper/oww prefer 16k mono
   silence_seconds: 1.0            # seconds of silence = end of utterance
+  silence_rms: 0.02               # absolute silence floor; effective gate adapts to the room
   max_utterance_seconds: 10       # hard cap so background hum can't record forever
-  vad_threshold: 0.05             # RMS energy gate (0..1); higher rejects background hum
+  vad_threshold: 0.05             # RMS gate for wake/barge-in (capture uses adaptive gate)
   vad_chunk_ms: 32
 
 tts:
