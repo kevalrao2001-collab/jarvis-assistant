@@ -85,6 +85,9 @@ class Listener:
                 self._stream.close()
             except Exception:
                 pass
+        t = getattr(self, "_thread", None)
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=3)
 
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = enabled

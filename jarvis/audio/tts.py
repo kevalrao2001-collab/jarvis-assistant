@@ -62,6 +62,9 @@ class TTS:
         self._stop_requested.set()
         self.clear_queue()
         player.stop()
+        t = self._thread
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=3)
 
     def clear_queue(self) -> None:
         while not self.queue.empty():

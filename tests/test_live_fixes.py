@@ -1,0 +1,110 @@
+"""Regression tests for live-test fixes: idle math, VAD, shutdown joins, LLM logs."""
+from __future__ import annotations
+
+import io
+import json
+import threading
+import time
+import unittest
+from unittest import mock
+
+from jarvis.config import Config, load_config
+from jarvis.core.brain import Brain
+from jarvis.core.state import State
+
+
+class IdleMathTest(unittest.TestCase):
+    def test_idle_seconds_starts_near_zero(self):
+        s = State()
+        self.assertLess(s.idle_seconds, 2.0,
+                        "idle_seconds must measure from app start, not the Unix epoch")
+        s.mark_speech()
+        self.assertLess(s.idle_seconds, 1.0)
+
+
+class VadConfigTest(unittest.TestCase):
+    def test_config_vad_values(self):
+        cfg = load_config()
+        self.assertGreaterEqual(cfg.get_typed("audio.silence_seconds", 0), 1.0)
+        self.assertLessEqual(cfg.get_typed("audio.silence_seconds", 0), 1.5)
+        self.assertGreaterEqual(cfg.get_typed("audio.vad_threshold", 0.0), 0.05)
+        self.assertLessEqual(cfg.get_typed("audio.max_utterance_seconds", 0), 10)
+
+
+class BrainLogTest(unittest.TestCase):
+    def test_chat_logs_prompt_size_and_first_token(self):
+        cfg = Config({"llm": {"host": "http://localhost:11434",
+                              "brain_model": "qwen2.5:3b", "temperature": 0.7,
+                              "top_k": 40, "top_p": 0.9}})
+        brain = Brain(cfg)
+        lines = [
+            json.dumps({"message": {"content": "Hello"}}),
+            json.dumps({"message": {"content": " there"}, "done": True}),
+        ]
+
+        class FakeResponse:
+            def raise_for_status(self):
+                pass
+
+            def iter_lines(self, decode_unicode=True):
+                return iter(lines)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with mock.patch("jarvis.core.brain.requests.post",
+                        return_value=FakeResponse()) as post:
+            with mock.patch("jarvis.core.brain.log") as log:
+                reply = brain.chat([{"role": "user", "content": "hi"}])
+
+        self.assertEqual(reply["content"], "Hello there")
+        msgs = [c.args[0] for c in log.info.call_args_list]
+        self.assertTrue(any("prompt_chars=" in m for m in msgs), msgs)
+        self.assertTrue(any("first token" in m for m in msgs), msgs)
+        self.assertTrue(any("ollama chat done" in m for m in msgs), msgs)
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["keep_alive"], -1)
+
+
+class ShutdownJoinTest(unittest.TestCase):
+    def test_shutdown_swallows_keyboard_interrupt(self):
+        from jarvis.core.assistant import Assistant
+
+        a = Assistant.__new__(Assistant)
+        a.proactive = mock.Mock()
+        a.proactive.stop.side_effect = KeyboardInterrupt
+        a.reminders = mock.Mock()
+        a.listener = None
+        a.tts = mock.Mock()
+        a.hud = None
+        # Must not propagate KeyboardInterrupt even if a stop hook raises one.
+        a.shutdown()
+        a.tts.shutdown.assert_called_once()
+
+    def test_tts_shutdown_joins_worker(self):
+        from jarvis.audio.tts import TTS
+        from jarvis.core.bus import EventBus
+
+        tts = TTS(Config({"tts": {"engines": ["sapi"]}}), EventBus(), State())
+        tts.start()
+        thread = tts._thread
+        tts.shutdown()
+        self.assertFalse(thread.is_alive())
+
+    def test_listener_stop_joins_thread(self):
+        from jarvis.audio.listener import Listener
+        from jarvis.core.bus import EventBus
+
+        listener = Listener(Config({"wake": {"enabled": False}}), EventBus(), State())
+        listener._open_stream = lambda: None
+        listener.start()
+        thread = listener._thread
+        listener.stop()
+        self.assertFalse(thread.is_alive())
+
+
+if __name__ == "__main__":
+    unittest.main()

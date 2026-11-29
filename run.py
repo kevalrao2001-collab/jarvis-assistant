@@ -76,7 +76,11 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        assistant.shutdown()
+        # A second Ctrl+C during shutdown must not crash with a traceback.
+        try:
+            assistant.shutdown()
+        except KeyboardInterrupt:
+            pass
     return 0
 
 

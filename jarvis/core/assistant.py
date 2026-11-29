@@ -114,7 +114,8 @@ class Assistant:
         try:
             if self.voice:
                 from jarvis.audio.stt import get_stt
-                get_stt(self.config)
+                stt = get_stt(self.config)
+                stt.warmup()
             t0 = time.time()
             log.info("warming up %sembeddings and tool router...",
                      "whisper, chat model, " if self.voice else "chat model, ")
@@ -132,16 +133,19 @@ class Assistant:
 
     def shutdown(self) -> None:
         log.info("shutting down")
-        try:
-            self.proactive.stop()
-            self.reminders.stop()
-            if self.listener:
-                self.listener.stop()
-            self.tts.shutdown()
-            if self.hud:
-                self.hud.stop()
-        except Exception:
-            pass
+        # KeyboardInterrupt inherits BaseException, not Exception; a second
+        # Ctrl+C during shutdown must not produce a traceback.
+        for fn in (
+            lambda: self.proactive.stop(),
+            lambda: self.reminders.stop(),
+            lambda: self.listener.stop() if self.listener else None,
+            lambda: self.tts.shutdown(),
+            lambda: self.hud.stop() if self.hud else None,
+        ):
+            try:
+                fn()
+            except BaseException:
+                pass
 
     # ==================================================================
     # hotkeys

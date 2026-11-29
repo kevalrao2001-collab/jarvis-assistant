@@ -16,7 +16,7 @@ class State:
             "processing": False,
             "last_user_text": "",
             "last_assistant_text": "",
-            "last_speech_at": 0.0,
+            "last_speech_at": time.time(),
             "started_at": time.time(),
         }
 

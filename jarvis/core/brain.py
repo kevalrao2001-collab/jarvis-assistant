@@ -68,6 +68,15 @@ class Brain:
         assistant = {"role": "assistant", "content": ""}
         tool_calls: list[dict] = []
 
+        # Prompt size diagnostics
+        prompt_chars = sum(len(m.get("content", "")) for m in messages)
+        tool_chars = sum(len(str(t)) for t in (tools or []))
+        log.info(
+            "ollama chat model=%s prompt_chars=%d (~%d tokens) tool_chars=%d",
+            model, prompt_chars, prompt_chars // 4, tool_chars)
+
+        t_start = time.time()
+        t_first_token: float | None = None
         try:
             with requests.post(url, json=payload, headers=headers, stream=True, timeout=timeout) as resp:
                 resp.raise_for_status()
@@ -83,6 +92,9 @@ class Brain:
                         continue
                     msg = node.get("message") or {}
                     if msg.get("content"):
+                        if t_first_token is None:
+                            t_first_token = time.time()
+                            log.info("ollama first token after %.1fs", t_first_token - t_start)
                         assistant["content"] += msg["content"]
                         if on_token:
                             on_token(msg["content"])
@@ -101,6 +113,16 @@ class Brain:
             log.error("ollama chat failed: %s %s", exc, detail)
             assistant["content"] = assistant["content"] or f"(I couldn't reach my brain: {exc})"
             assistant["error"] = str(exc)
+
+        t_total = time.time() - t_start
+        n_chars = len(assistant.get("content", "") or "")
+        log.info(
+            "ollama chat done in %.1fs (first_token=%.1fs, reply_chars=%d, tok/s≈%.1f)",
+            t_total,
+            t_first_token - t_start if t_first_token is not None else -1,
+            n_chars,
+            n_chars / t_total if t_total > 0 else 0,
+        )
 
         if tool_calls:
             assistant["tool_calls"] = tool_calls

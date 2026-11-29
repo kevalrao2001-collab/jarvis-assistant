@@ -34,9 +34,9 @@ llm:
 audio:
   input_device: -1                # -1 = default mic
   sample_rate: 16000              # whisper/oww prefer 16k mono
-  silence_seconds: 0.8            # seconds of silence = end of utterance
-  max_utterance_seconds: 20
-  vad_threshold: 0.03             # RMS energy gate (0..1)
+  silence_seconds: 1.0            # seconds of silence = end of utterance
+  max_utterance_seconds: 10       # hard cap so background hum can't record forever
+  vad_threshold: 0.05             # RMS energy gate (0..1); higher rejects background hum
   vad_chunk_ms: 32
 
 tts:
@@ -52,10 +52,11 @@ tts:
   interrupt_on_speech: true       # talk-over-Jarvis to cut him off
 
 stt:
-  model: "small"                  # tiny/base/small/medium — bigger=better+slower (CPU)
+  # base.en is faster and more accurate for English than multilingual small
+  model: "base.en"
   device: "cpu"
   compute_type: "int8"
-  language: null                  # null = auto-detect
+  language: "en"                  # force English to avoid language hallucination
 
 wake:
   enabled: true

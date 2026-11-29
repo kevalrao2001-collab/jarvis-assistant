@@ -30,6 +30,12 @@ class STT:
         self.config = config
         self._model = None
         self._model_lock = threading.Lock()
+        self._loaded_model_name: str | None = None
+
+    # -- warm-up ----------------------------------------------------------
+    def warmup(self) -> None:
+        """Load the STT model now so the first real transcribe() is fast."""
+        self._ensure_model(self.config.stt.model)
 
     # -- model lifecycle ----------------------------------------------
     def _load_model(self, model_name: str):
@@ -43,6 +49,7 @@ class STT:
             compute_type=self.config.stt.compute_type,
         )
         log.info("whisper %s ready in %.1fs", model_name, time.time() - t0)
+        self._loaded_model_name = model_name
         return model
 
     def _ensure_model(self, model_name: str):
@@ -59,14 +66,19 @@ class STT:
 
     # -- transcription -------------------------------------------------
     def transcribe(self, pcm: np.ndarray, sample_rate: int, model_name: str | None = None) -> str:
-        """Transcribe a mono int16 numpy array -> text."""
+        """Transcribe a mono int16 numpy array -> text.
+
+        English is forced so faster-whisper does not auto-detect and
+        hallucinate a random language (e.g. Arabic) on short utterances.
+        """
         model_name = model_name or self.config.stt.model
         model = self._ensure_model(model_name)
         pcm = np.ascontiguousarray(pcm, dtype=np.float32) / 32768.0
+        language = self.config.stt.language or "en"
         segments, info = model.transcribe(
             pcm,
             beam_size=5,
-            language=self.config.stt.language,
+            language=language,
             vad_filter=True,
             vad_parameters=dict(min_silence_duration_ms=400),
         )
