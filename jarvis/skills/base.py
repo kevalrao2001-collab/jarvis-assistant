@@ -36,14 +36,19 @@ class Tool:
     requires_alignment: str = ""   # e.g. "user_consent", "shell" triggers confirmation ui
 
     def to_openai(self) -> dict:
+        # Compact descriptions: the whole schema is prefilled by the CPU on
+        # every turn, so whitespace and long prose cost real latency.
+        desc = " ".join(self.description.split())[:160]
+        props = self.parameters.get("properties", {})
+        required = self.parameters.get("required", [])
+        params: dict = {"type": "object"}
+        if props:
+            params["properties"] = props
+        if required:
+            params["required"] = required
         return {
             "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description[:512],
-                "parameters": {"type": "object", "properties": self.parameters.get("properties", {}),
-                               "required": self.parameters.get("required", [])},
-            },
+            "function": {"name": self.name, "description": desc, "parameters": params},
         }
 
     async def execute(self, **kwargs) -> tuple[str, str | None, dict]:

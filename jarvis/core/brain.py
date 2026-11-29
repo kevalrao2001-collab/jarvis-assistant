@@ -56,6 +56,8 @@ class Brain:
                 "temperature": temperature if temperature is not None else self.config.llm.temperature,
                 "top_k": self.config.llm.top_k,
                 "top_p": self.config.llm.top_p,
+                "num_ctx": self.config.get_typed("llm.num_ctx", 4096),
+                "num_thread": self.config.get_typed("llm.num_threads", 8),
             },
             "keep_alive": -1,   # keep chat + embedding models resident together
         }
@@ -68,17 +70,24 @@ class Brain:
         assistant = {"role": "assistant", "content": ""}
         tool_calls: list[dict] = []
 
+        # Minified wire payload: requests' json= uses spaced separators, which
+        # wastes hundreds of characters on every tool-heavy turn.
+        body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+
         # Prompt size diagnostics
         prompt_chars = sum(len(m.get("content", "")) for m in messages)
-        tool_chars = sum(len(str(t)) for t in (tools or []))
+        tool_chars = len(json.dumps(tools or [], separators=(",", ":")))
         log.info(
-            "ollama chat model=%s prompt_chars=%d (~%d tokens) tool_chars=%d",
-            model, prompt_chars, prompt_chars // 4, tool_chars)
+            "ollama chat model=%s prompt_chars=%d (~%d tokens) tool_chars=%d "
+            "num_ctx=%s num_thread=%s",
+            model, prompt_chars, prompt_chars // 4, tool_chars,
+            payload["options"]["num_ctx"], payload["options"]["num_thread"])
 
         t_start = time.time()
         t_first_token: float | None = None
         try:
-            with requests.post(url, json=payload, headers=headers, stream=True, timeout=timeout) as resp:
+            with requests.post(url, data=body.encode("utf-8"), headers=headers,
+                               stream=True, timeout=timeout) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines(decode_unicode=True):
                     if signal and signal():
@@ -143,11 +152,17 @@ class Brain:
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens,
+                "num_ctx": self.config.get_typed("llm.num_ctx", 4096),
+                "num_thread": self.config.get_typed("llm.num_threads", 8),
             },
+            "keep_alive": -1,
         }
         try:
-            r = requests.post(f"{self.base}/api/chat", json=payload,
-                              timeout=self.config.get_typed("llm.timeouts.chat", 180))
+            r = requests.post(
+                f"{self.base}/api/chat",
+                data=json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                timeout=self.config.get_typed("llm.timeouts.chat", 180))
             r.raise_for_status()
             return (r.json().get("message") or {}).get("content", "").strip()
         except requests.RequestException as exc:

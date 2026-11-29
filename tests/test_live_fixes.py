@@ -65,8 +65,64 @@ class BrainLogTest(unittest.TestCase):
         self.assertTrue(any("prompt_chars=" in m for m in msgs), msgs)
         self.assertTrue(any("first token" in m for m in msgs), msgs)
         self.assertTrue(any("ollama chat done" in m for m in msgs), msgs)
-        payload = post.call_args.kwargs["json"]
+        import json as _json
+        payload = _json.loads(post.call_args.kwargs["data"])
         self.assertEqual(payload["keep_alive"], -1)
+        self.assertEqual(payload["options"]["num_ctx"], 4096)
+        self.assertEqual(payload["options"]["num_thread"], 8)
+
+
+class _FakeBrain:
+    def embed_text(self, texts):
+        return [[1.0, 0.0] for _ in texts]
+
+
+class _FakeTool:
+    def __init__(self, name):
+        self.name = name
+        self.description = name
+
+    def to_openai(self):
+        return {"type": "function", "function": {"name": self.name, "parameters": {}}}
+
+
+class _FakeRegistry:
+    def __init__(self, names):
+        self._tools = [_FakeTool(name) for name in names]
+
+    def all(self):
+        return self._tools
+
+
+class LatencyConfigTest(unittest.TestCase):
+    def test_default_chat_model_is_lightweight(self):
+        cfg = load_config()
+        self.assertEqual(cfg.llm.brain_model, "llama3.2:1b")
+        self.assertEqual(cfg.llm.quick_model, "llama3.2:1b")
+
+    def test_tool_count_is_capped_at_fourteen(self):
+        from jarvis.core.router import CORE_ORDER, MAX_TOOLS, SIM_K, ToolRouter
+
+        self.assertEqual(len(CORE_ORDER), 8)
+        self.assertEqual(SIM_K, 6)
+        self.assertEqual(MAX_TOOLS, 14)
+
+        names = [f"tool_{i:02d}" for i in range(40)] + list(CORE_ORDER)
+        brain = _FakeBrain()
+        router = ToolRouter(brain, _FakeRegistry(names))
+        router.warm()
+        schemas = router.schemas("hello", query_vector=[1.0, 0.0])
+        self.assertLessEqual(len(schemas), 14)
+        self.assertTrue(any(s["function"]["name"] in CORE_ORDER for s in schemas))
+
+    def test_schema_description_is_minified(self):
+        from jarvis.skills.base import Tool
+
+        t = Tool(name="x", description="  do   a\n thing  ", parameters={}, function=lambda: None)
+        schema = t.to_openai()["function"]
+        self.assertEqual(schema["description"], "do a thing")
+        self.assertNotIn("properties", schema["parameters"])
+        self.assertNotIn("required", schema["parameters"])
 
 
 class ShutdownJoinTest(unittest.TestCase):

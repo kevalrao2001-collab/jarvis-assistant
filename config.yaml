@@ -12,12 +12,11 @@ assistant:
 llm:
   host: "http://localhost:11434"
   # --- models (must be pulled already: `ollama list`) ---
-  # Core brain. Must support tool calling (qwen2.5, llama3.1, mistral...).
-  # On CPU-only laptops qwen2.5:3b is the sweet spot for voice latency;
-  # switch to qwen2.5:7b for smarter answers when speed matters less.
-  brain_model: "qwen2.5:3b"
-  # Faster, lighter model for short confirmations/trivia/reflection
-  quick_model: "qwen2.5:3b"
+  # Core chat model. llama3.2:1b is the fast CPU choice for voice interaction;
+  # switch back to qwen2.5:3b if you need stronger reasoning and can wait.
+  brain_model: "llama3.2:1b"
+  # Must match brain_model: OLLAMA_MAX_LOADED_MODELS=2 (chat + embeddings)
+  quick_model: "llama3.2:1b"
   embedding_model: "bge-m3"
   vision_model: "llava:latest"
   # Optional: use the vision model to 'see' the screen (screenshot description)
@@ -26,6 +25,8 @@ llm:
   max_history_turns: 12           # conversation turns kept in context
   top_k: 40
   top_p: 0.9
+  num_ctx: 4096                   # smaller KV cache = faster CPU prefill
+  num_threads: 8                  # use all physical cores for generation
   timeouts:
     chat: 240
     embed: 60

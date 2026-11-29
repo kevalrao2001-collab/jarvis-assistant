@@ -15,11 +15,14 @@ from jarvis.logging_setup import get_logger
 
 log = get_logger("core.router")
 
-CORE = {
-    "get_time", "web_search", "wikipedia_summary", "set_reminder", "list_reminders",
-    "cancel_reminder", "remember_fact", "recall", "launch_app", "system_status",
-    "read_news", "get_weather", "run_shell_command", "open_website",
-}
+# Small always-on core (8) + top-K similarity (6) = 14 tools max per turn.
+CORE_ORDER = (
+    "get_time", "web_search", "set_reminder", "recall", "remember_fact",
+    "launch_app", "run_shell_command", "system_status",
+)
+CORE = set(CORE_ORDER)
+SIM_K = 6
+MAX_TOOLS = 14
 
 
 class ToolRouter:
@@ -56,35 +59,49 @@ class ToolRouter:
         """Precompute tool-description embeddings for the first real turn."""
         return self._ensure()
 
-    def select(self, query: str, k: int = 14, recent: set[str] | None = None,
+    def _bounded(self, tools: list) -> list:
+        """Cap the payload even when routing/embeddings are unavailable."""
+        by_name = {t.name: t for t in tools}
+        ordered = [n for n in CORE_ORDER if n in by_name]
+        ordered += [t.name for t in tools if t.name not in ordered]
+        return [by_name[n] for n in ordered[:MAX_TOOLS]]
+
+    def select(self, query: str, k: int = SIM_K, recent: set[str] | None = None,
                query_vector: list[float] | None = None) -> list:
         tools = self.registry.all()
         recent = recent or set()
         if not self._ensure() or not query.strip():
-            return tools
+            return self._bounded(tools)
         try:
             if query_vector is None:
                 q = self.brain.embed_text([query])
                 if not q or not q[0]:
-                    return tools
+                    return self._bounded(tools)
                 qv = np.asarray(q[0], dtype=np.float32)
             else:
                 qv = np.asarray(query_vector, dtype=np.float32)
             qv = qv / (np.linalg.norm(qv) + 1e-9)
             sims = self._vecs @ qv
         except Exception:
-            return tools
+            return self._bounded(tools)
 
-        order = np.argsort(-sims)
         chosen: list[str] = []
-        for idx in order:
+        for idx in np.argsort(-sims):
             name = self._names[int(idx)]
             if name not in chosen:
                 chosen.append(name)
             if len(chosen) >= k:
                 break
-        keep = set(chosen) | CORE | recent
-        return [t for t in tools if t.name in keep]
+
+        # Core first, then similarity, then recently-used tools needed for
+        # follow-up tool rounds. Hard cap keeps the prefill cost predictable.
+        keep: list[str] = []
+        for name in (*CORE_ORDER, *chosen, *sorted(recent)):
+            if name not in keep:
+                keep.append(name)
+        keep = keep[:MAX_TOOLS]
+        by_name = {t.name: t for t in tools}
+        return [by_name[n] for n in keep if n in by_name]
 
     def schemas(self, query: str, recent: set[str] | None = None,
                 query_vector: list[float] | None = None) -> list[dict]:
