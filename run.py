@@ -70,7 +70,7 @@ def main() -> int:
         assistant.ui.banner(tools=len(assistant.registry.all()),
                             models=[m.get("name") for m in assistant.brain.models()[:6]],
                             voice=not args.no_voice)
-    log.info("listening. Press Ctrl+C to quit.")
+    log.info("ready. Type after the 'You ›' prompt or use voice. Press Ctrl+C to quit.")
     try:
         assistant.run_forever()
     except KeyboardInterrupt:

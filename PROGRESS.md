@@ -11,8 +11,8 @@ piper / SAPI. Wake word = "hey jarvis" (openwakeword). 57 tools/skills. Proactiv
 
 ### Verified working
 - Full audio pipeline: mic -> VAD -> wake word -> faster-whisper (STT) -> Ollama -> TTS playback.
-- TTS backends tested & working: `edge` (natural, cloud), `piper` (offline, voice downloaded to
-  `C:\Users\keval\.local\share\piper\en_US-lessac-medium.onnx`), `sapi` (offline fallback).
+- TTS backends tested & working: `edge` (cloud, currently 403), `piper` (offline, voice downloaded to
+  `C:\Users\keval\.local\share\piper\en_US-lessac-high.onnx`), `sapi` (offline fallback).
 - Embeddings via Ollama `bge-m3` (`/api/embed`) -> 1024-dim. Used for long-term memory + tool routing.
 - 57 skills auto-registered and executing (info, system, files, web, media, reminders, shell, input, memory).
 - Brain tool-calling loop WORKS end-to-end (qwen2.5:3b called get_time/disk_usage/wikipedia_summary correctly).
@@ -38,8 +38,8 @@ piper / SAPI. Wake word = "hey jarvis" (openwakeword). 57 tools/skills. Proactiv
 5. Tune `config.yaml`: proactivity level, voices, hotkeys (alt+space listen, alt+q interrupt, alt+m mute).
 
 ## Known issues / watch-outs
-- CPU-only (Intel Iris Xe, no CUDA). 7B models are ~0.5 tok/s -> too slow for voice. Default is now `qwen2.5:3b`.
-  Switch `llm.brain_model` to `qwen2.5:7b` only if you accept slower replies.
+- CPU-only (Intel Iris Xe, no CUDA). 7B models are ~0.5 tok/s -> too slow for voice. Default chat model is now
+  `huihui_ai/llama3.2-abliterate:3b-instruct-q4_K_M`; `quick_model` stays on `qwen2.5:1.5b`.
 - `keyboard` hotkeys may need admin rights on Windows (warning logged if unavailable).
 - `send2trash` (Recycle Bin delete) is optional; falls back to permanent delete.
 - HUD is tkinter; if `ui.hud: false` in config it's skipped.

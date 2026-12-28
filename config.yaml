@@ -12,11 +12,12 @@ assistant:
 llm:
   host: "http://localhost:11434"
   # --- models (must be pulled already: `ollama list`) ---
-  # Core chat model. llama3.2:1b is the fast CPU choice for voice interaction;
-  # switch back to qwen2.5:3b if you need stronger reasoning and can wait.
-  brain_model: "llama3.2:1b"
-  # Must match brain_model: OLLAMA_MAX_LOADED_MODELS=2 (chat + embeddings)
-  quick_model: "llama3.2:1b"
+  # Core chat model. This 3B Llama handles native Ollama tool calling reliably;
+  # qwen2.5:1.5b remains the lightweight quick model for background tasks.
+  brain_model: "huihui_ai/llama3.2-abliterate:3b-instruct-q4_K_M"
+  # Background/quick tasks stay on the small model.
+  # OLLAMA_MAX_LOADED_MODELS=2 still applies (chat + embeddings).
+  quick_model: "qwen2.5:1.5b"
   embedding_model: "bge-m3"
   vision_model: "llava:latest"
   # Optional: use the vision model to 'see' the screen (screenshot description)
@@ -49,7 +50,8 @@ tts:
   engines: ["edge", "piper", "sapi"]
   edge_voice: "en-US-ChristopherNeural"   # try en-US-GuyNeural / en-GB-ThomasNeural
   edge_rate_pct: -4               # % speed adjustment
-  piper_voice: "C:/Users/keval/.local/share/piper/en_US-lessac-medium.onnx"
+  piper_voice: "C:/Users/keval/.local/share/piper/en_US-lessac-high.onnx"
+  # Missing Piper voices are downloaded automatically at startup from rhasspy/piper-voices
   volume: 1.0
   interrupt_on_speech: true       # talk-over-Jarvis to cut him off
 

@@ -6,11 +6,51 @@ import time
 
 from rich.console import Console
 from rich.panel import Panel
+from rich.prompt import Prompt
 from rich.table import Table
 
 from jarvis.logging_setup import get_logger
 
 log = get_logger("ui.console")
+
+
+class TextInput:
+    """Read typed commands on a daemon thread.
+
+    Audio, wake-word and TTS already run on their own threads; keeping stdin
+    here means a blocked prompt can never stall them.
+    """
+
+    def __init__(self, console: Console | None = None):
+        self.console = console or Console()
+
+    def start(self, on_text, stop_event: threading.Event | None = None) -> threading.Thread:
+        stop = stop_event or threading.Event()
+        thread = threading.Thread(
+            target=self.run, args=(on_text, stop),
+            name="text-input", daemon=True,
+        )
+        thread.start()
+        return thread
+
+    def run(self, on_text, stop_event: threading.Event) -> None:
+        while not stop_event.is_set():
+            try:
+                line = Prompt.ask(
+                    "[bold cyan]You[/] [dim]›[/] ", console=self.console)
+            except (KeyboardInterrupt, EOFError):
+                # Ctrl+C / closed stdin: let the main thread shut everything down.
+                stop_event.set()
+                return
+            line = (line or "").strip()
+            if not line:
+                continue
+            try:
+                on_text(line)
+            except Exception:
+                log.exception("typed command failed")
+            if stop_event.is_set():
+                return
 
 
 class ConsoleUI:
@@ -25,8 +65,9 @@ class ConsoleUI:
     # ------------------------------------------------------------------
     def banner(self, tools: int, models: list[str], voice: bool = True) -> None:
         c = self.console
-        hint = (f'Say "{self.config.wake.word}" to wake me, or press '
-                f"{self.config.hotkeys.listen} to talk. {self.config.hotkeys.interrupt} interrupts me."
+        hint = (f'Say "{self.config.wake.word}" to wake me, press '
+                f"{self.config.hotkeys.listen} to talk, or type below and press Enter. "
+                f"{self.config.hotkeys.interrupt} interrupts me."
                 if voice else "Type a message and press Enter. Voice input is disabled.")
         c.print(Panel.fit(
             f"[bold cyan]{self.config.assistant.name}[/] online — "
@@ -100,15 +141,15 @@ class ConsoleUI:
         t.add_row("idle", f"{self.state.idle_seconds:.0f}s")
         return t
 
-    def text_input_loop(self, on_text) -> None:
-        """Optional keyboard fallback when voice isn't available."""
-        while True:
-            try:
-                line = input()
-            except (EOFError, KeyboardInterrupt):
-                break
-            if line.strip():
-                on_text(line.strip())
+    def start_text_input(self, on_text,
+                         stop_event: threading.Event | None = None) -> threading.Thread:
+        """Start the background typed-command reader (voice + text mode)."""
+        return TextInput(self.console).start(on_text, stop_event)
+
+    def text_input_loop(self, on_text,
+                        stop_event: threading.Event | None = None) -> None:
+        """Backwards-compatible blocking wrapper around :class:`TextInput`."""
+        TextInput(self.console).run(on_text, stop_event or threading.Event())
 
 
 def _short(value, limit: int = 90) -> str:

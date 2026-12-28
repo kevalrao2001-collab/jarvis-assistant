@@ -25,6 +25,33 @@ log = get_logger("core.assistant")
 MAX_TOOL_ROUNDS = 6
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
+# Small models often answer capability questions from memory instead of
+# calling the tool, so route these exact phrasings straight to it.
+CAPABILITY_QUESTIONS = {
+    "what can you do", "what can you do for me", "what all can you do",
+    "what are your capabilities", "what skills do you have",
+    "tell me what you can do", "list your capabilities", "capabilities",
+    "your capabilities",
+}
+EXIT_COMMANDS = {"exit", "quit", "shutdown"}
+_OPEN_COMMAND = re.compile(r"^(?:open|go to) (.*)", re.IGNORECASE)
+_DOMAIN = re.compile(
+    r"^(?:https?://|www\.|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/|$))",
+    re.IGNORECASE,
+)
+# Common bare names that should open a website rather than a local app.
+WEBSITE_TARGETS = {
+    "youtube": "https://www.youtube.com",
+    "google": "https://www.google.com",
+    "gmail": "https://mail.google.com",
+    "github": "https://github.com",
+    "reddit": "https://www.reddit.com",
+    "wikipedia": "https://www.wikipedia.org",
+    "amazon": "https://www.amazon.com",
+    "netflix": "https://www.netflix.com",
+    "chatgpt": "https://chat.openai.com",
+}
+
 
 class Assistant:
     def __init__(self, config: Config, voice: bool = True):
@@ -57,6 +84,7 @@ class Assistant:
 
         self.proactive = ProactiveEngine(self.ctx)
         self._abort = threading.Event()
+        self._text_stop = threading.Event()
         self._turn_lock = threading.Lock()
         self._pending_suggestion = None
         self.ui = None
@@ -133,6 +161,9 @@ class Assistant:
 
     def shutdown(self) -> None:
         log.info("shutting down")
+        text_stop = getattr(self, "_text_stop", None)
+        if text_stop is not None:
+            text_stop.set()
         # KeyboardInterrupt inherits BaseException, not Exception; a second
         # Ctrl+C during shutdown must not produce a traceback.
         for fn in (
@@ -190,12 +221,21 @@ class Assistant:
         if low in ("never mind", "nevermind", "cancel", "forget it"):
             self.tts.speak("Okay.")
             return
+        if low in EXIT_COMMANDS:
+            self.shutdown()
+            return
 
+        open_match = _OPEN_COMMAND.match(text)
         with self._turn_lock:
             self.state.set("processing", True)
             self._abort.clear()
             try:
-                reply = self._run_turn(text)
+                if low in CAPABILITY_QUESTIONS:
+                    reply = self._capability_reply()
+                elif open_match:
+                    reply = self._open_command_reply(open_match.group(1))
+                else:
+                    reply = self._run_turn(text)
                 if reply:
                     self.bus.emit("assistant:said", text=reply)
                     self.memory.remember(f"I said: {reply}", category="event")
@@ -205,6 +245,34 @@ class Assistant:
                 self.tts.speak("Sorry, something went wrong on my end.")
             finally:
                 self.state.set("processing", False)
+
+    def _tool_reply(self, name: str, args: dict, fallback: str) -> str:
+        """Execute a tool directly and speak its result without an LLM call."""
+        self.bus.emit("tool:call", name=name, args=args)
+        content, speech, _meta = asyncio.run(self._exec_tool(name, args))
+        self.bus.emit("tool:result", name=name, result=content)
+        text = " ".join((speech or content or "").split()) or fallback
+        self._speak_sentence(text)
+        return text
+
+    def _capability_reply(self) -> str:
+        """Answer capability questions via the tool, not model guesswork."""
+        return self._tool_reply(
+            "list_capabilities", {},
+            "I can help with your system, files, web, reminders, and more.")
+
+    def _open_command_reply(self, target: str) -> str:
+        """Guarantee 'open X' / 'go to X' works without tool-selection guesses."""
+        target = target.strip().strip(" .!?")
+        key = target.lower()
+        url = WEBSITE_TARGETS.get(key)
+        if not url and _DOMAIN.match(key):
+            url = key if key.startswith("http") else "https://" + key
+        if url:
+            return self._tool_reply(
+                "open_website", {"url": url}, f"Opening {url}.")
+        return self._tool_reply(
+            "launch_app", {"app": target}, f"Opening {target}.")
 
     def _run_turn(self, text: str) -> str:
         self.conversation.add("user", text)
@@ -342,15 +410,22 @@ class Assistant:
         return text.strip()
 
     def run_forever(self) -> None:
-        """Block the main thread; also accept typed input as a fallback."""
+        """Block on a stop event while a daemon thread reads typed commands."""
+        from jarvis.ui.console import TextInput
+
+        stop = self._text_stop
+        stop.clear()
+        text_input = TextInput(self.ui.console if self.ui else None)
+        text_input.start(
+            lambda text: self.handle_utterance(text, source="text"), stop)
+
         try:
-            while True:
-                try:
-                    line = input()
-                except EOFError:
-                    time.sleep(1)
-                    continue
-                if line.strip():
-                    self.handle_utterance(line.strip(), source="text")
+            # The main thread owns signal handling, so Ctrl+C lands here rather
+            # than in the input worker. Either path just sets ``stop``; run.py's
+            # finally block performs the real shutdown.
+            while not stop.wait(0.25):
+                pass
         except KeyboardInterrupt:
-            pass
+            log.info("interrupt received; shutting down")
+        finally:
+            stop.set()

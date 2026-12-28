@@ -41,10 +41,10 @@ python run.py --no-wake       # no wake word (hotkey alt+space to talk)
    pip install -r requirements.txt
    ```
 
-3. Download a Piper voice model (or rely on SAPI/Edge):
+3. Piper voice files download automatically on first startup (or rely on SAPI):
    ```bash
    # The default voice path in config.yaml:
-   # C:/Users/keval/.local/share/piper/en_US-lessac-medium.onnx
+   # C:/Users/keval/.local/share/piper/en_US-lessac-high.onnx
    ```
 
 ### Run
@@ -63,12 +63,12 @@ python run.py --no-voice      # type instead of speak
 | | `user_name` | `"boss"` | |
 | | `proactivity` | `0.6` | 0 (passive) → 1 (chatty); must be >= `proactive` level-2 gate (0.60) |
 | `llm` | `host` | `"http://localhost:11434"` | Ollama endpoint |
-| | `brain_model` | `"qwen2.5:3b"` | Tool-calling chat model |
-| | `quick_model` | `"qwen2.5:3b"` | Lighter model for short confirmations |
+| | `brain_model` | `"huihui_ai/llama3.2-abliterate:3b-instruct-q4_K_M"` | Tool-calling chat model |
+| | `quick_model` | `"qwen2.5:1.5b"` | Lightweight background model; no longer needs to match `brain_model` |
 | | `embedding_model` | `"bge-m3"` | 1024-dim embeddings |
 | | `max_history_turns` | `12` | Conversation turns kept |
 | `tts` | `engines` | `["edge", "piper", "sapi"]` | Priority order |
-| | `piper_voice` | path to `.onnx` | |
+| | `piper_voice` | path to `.onnx` | Missing `.onnx` / `.onnx.json` are downloaded automatically |
 | `wake` | `word` | `"hey jarvis"` | Normalized to `"hey_jarvis"` |
 | | `enabled` | `true` | |
 | `proactive` | `poll_seconds` | `20` | |

@@ -97,8 +97,10 @@ class _FakeRegistry:
 class LatencyConfigTest(unittest.TestCase):
     def test_default_chat_model_is_lightweight(self):
         cfg = load_config()
-        self.assertEqual(cfg.llm.brain_model, "llama3.2:1b")
-        self.assertEqual(cfg.llm.quick_model, "llama3.2:1b")
+        self.assertEqual(
+            cfg.llm.brain_model,
+            "huihui_ai/llama3.2-abliterate:3b-instruct-q4_K_M")
+        self.assertEqual(cfg.llm.quick_model, "qwen2.5:1.5b")
 
     def test_tool_count_is_capped_at_fourteen(self):
         from jarvis.core.router import CORE_ORDER, MAX_TOOLS, SIM_K, ToolRouter
@@ -155,7 +157,7 @@ class SilenceCutoffTest(unittest.TestCase):
 
 
 class PromptSafetyTest(unittest.TestCase):
-    def test_prompt_forbids_raw_json_output(self):
+    def test_prompt_allows_native_tool_json(self):
         from types import SimpleNamespace
         from jarvis.core.prompt import build_system_prompt
 
@@ -164,9 +166,15 @@ class PromptSafetyTest(unittest.TestCase):
             memory=None, reminders=None, registry=_FakeRegistry([]),
         )
         prompt = build_system_prompt(ctx, tool_names=["get_time"])
-        self.assertIn("Never output raw JSON", prompt)
-        self.assertIn("tool result", prompt)
-        self.assertLess(len(prompt), 900)
+        self.assertNotIn("NEVER output raw JSON", prompt)
+        self.assertIn(
+            "Always use the provided tools to accomplish tasks. "
+            "Do not just say you will do something, execute the tool. "
+            "After a tool executes, summarize the result for the user in plain English.",
+            prompt)
+        self.assertIn("ACTION FIRST", prompt)
+        self.assertIn("open YouTube", prompt)
+        self.assertLess(len(prompt), 1100)
 
     def test_tool_result_is_plain_prose(self):
         from jarvis.skills.base import Tool
@@ -180,6 +188,56 @@ class PromptSafetyTest(unittest.TestCase):
         content, _speech, _meta = asyncio.run(t.execute())
         self.assertNotIn("{", content)
         self.assertIn("likes spicy food", content)
+
+
+class CapabilitiesTest(unittest.TestCase):
+    def test_capabilities_tool_is_registered(self):
+        from jarvis.core.bus import EventBus
+        from jarvis.core.state import State
+        from jarvis.skills.registry import Context, ToolRegistry
+        from jarvis.skills.info import register
+
+        reg = ToolRegistry()
+        register(Context(config=Config({}), bus=EventBus(), state=State(), brain=None), reg)
+        tool = reg.get("list_capabilities")
+        self.assertIsNotNone(tool)
+        import asyncio
+        text = asyncio.run(tool.run())
+        self.assertIn("reminders", text.lower())
+        self.assertIn("web", text.lower())
+
+    def test_capabilities_is_always_on(self):
+        from jarvis.core.router import CORE
+        self.assertIn("list_capabilities", CORE)
+
+
+class PiperVoiceTest(unittest.TestCase):
+    def test_url_mapping(self):
+        from pathlib import Path
+        from jarvis.audio.tts import _piper_url
+
+        p = Path("voices/en_US-lessac-high.onnx")
+        self.assertTrue(_piper_url(p, ".onnx").endswith(
+            "/en/en_US/lessac/high/en_US-lessac-high.onnx"))
+        self.assertTrue(_piper_url(p, ".onnx.json").endswith(
+            "/en/en_US/lessac/high/en_US-lessac-high.onnx.json"))
+
+    def test_existing_voice_skips_download(self):
+        import tempfile
+        from pathlib import Path
+        from jarvis.audio.tts import ensure_piper_voice
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "en_US-lessac-high.onnx"
+            p.write_bytes(b"x")
+            Path(str(p) + ".json").write_text("{}")
+            cfg = Config({"tts": {"piper_voice": str(p)}})
+            self.assertTrue(ensure_piper_voice(cfg))
+
+    def test_config_uses_high_quality_voice(self):
+        cfg = load_config()
+        self.assertTrue(cfg.resolve("tts.piper_voice", "").endswith(
+            "en_US-lessac-high.onnx"))
 
 
 class ShutdownJoinTest(unittest.TestCase):

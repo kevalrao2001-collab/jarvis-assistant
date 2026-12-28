@@ -21,6 +21,17 @@ async def _fmt_bytes(n: int) -> str:
 
 
 def register(ctx: Context, reg) -> None:
+    @tool("list_capabilities", "List what Jarvis can do for the user. Use when asked 'what can you do' or 'what are your capabilities'.")
+    async def list_capabilities():
+        return (
+            "I can control your system (volume, apps, lock screen, screenshots), "
+            "manage files (list, read, write, move, delete, search), "
+            "search the web and Wikipedia, check weather and news, "
+            "set and cancel reminders, remember facts and recall them, "
+            "control media and windows, run shell commands, and proactively "
+            "give you briefings and status updates."
+        )
+
     @tool("get_time", "Get the current date and time, or a specific date property (year, month, day, hour, minute, weekday).")
     async def get_time(property: str = "now"):
         """property: now | date | time | year | month | day | weekday | hour | minute | timestamp"""
@@ -147,6 +158,7 @@ def register(ctx: Context, reg) -> None:
             ip = "unknown"
         return {"speech": f"Network is {'online' if online else 'offline'}, public IP {ip}."}
 
+    reg.add(list_capabilities)
     reg.add(get_time); reg.add(get_weather); reg.add(system_status)
     reg.add(get_foreground_app); reg.add(list_processes)
     reg.add(read_news); reg.add(battery_status); reg.add(network_status)

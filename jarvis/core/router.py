@@ -18,7 +18,7 @@ log = get_logger("core.router")
 # Small always-on core (8) + top-K similarity (6) = 14 tools max per turn.
 CORE_ORDER = (
     "get_time", "web_search", "set_reminder", "recall", "remember_fact",
-    "launch_app", "run_shell_command", "system_status",
+    "launch_app", "run_shell_command", "list_capabilities",
 )
 CORE = set(CORE_ORDER)
 SIM_K = 6

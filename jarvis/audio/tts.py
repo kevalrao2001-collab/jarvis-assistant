@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 import queue
 import threading
 import time
+import urllib.request
+from pathlib import Path
 
 import numpy as np
 
@@ -25,6 +28,59 @@ from jarvis.core.state import State
 from jarvis.logging_setup import get_logger
 
 log = get_logger("audio.tts")
+
+PIPER_VOICES_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+
+
+def _piper_url(model_path: Path, suffix: str) -> str:
+    """Map en_US-lessac-high.onnx -> en/en_US/lessac/high/<name>."""
+    stem = model_path.name[:-5] if model_path.name.endswith(".onnx") else model_path.stem
+    parts = stem.split("-")
+    if len(parts) >= 3:
+        lang, voice, quality = parts[:3]
+        return f"{PIPER_VOICES_URL}/{lang[:2]}/{lang}/{voice}/{quality}/{stem}{suffix}"
+    return f"{PIPER_VOICES_URL}/{stem}{suffix}"
+
+
+def ensure_piper_voice(config: Config) -> bool:
+    """Download the configured Piper voice (and its config) if missing."""
+    raw = config.resolve("tts.piper_voice", "") or ""
+    if not raw:
+        return False
+    model = Path(os.path.expandvars(os.path.expanduser(raw)))
+    meta = Path(str(model) + ".json")
+    if model.exists() and meta.exists():
+        return True
+    model.parent.mkdir(parents=True, exist_ok=True)
+    for url, dest in ((_piper_url(model, ".onnx"), model),
+                      (_piper_url(model, ".onnx.json"), meta)):
+        if dest.exists():
+            continue
+        tmp = dest.with_name(dest.name + ".part")
+        try:
+            log.info("downloading piper voice %s (this happens once)...", dest.name)
+            req = urllib.request.Request(url, headers={"User-Agent": "JARVIS/1.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as fh:
+                total = int(resp.headers.get("Content-Length") or 0)
+                done = 0
+                while True:
+                    chunk = resp.read(1 << 20)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    done += len(chunk)
+                    if total and done % (20 << 20) < (1 << 20):
+                        log.info("  %s: %.0f / %.0f MB", dest.name,
+                                 done / 1e6, total / 1e6)
+            tmp.replace(dest)
+        except Exception as exc:
+            log.warning("could not download %s: %s", dest.name, exc)
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+    return model.exists() and meta.exists()
 
 
 class TTS:
@@ -47,6 +103,7 @@ class TTS:
             return
         if self._thread and self._thread.is_alive():
             return
+        ensure_piper_voice(self.config)
         self._stop_requested.clear()
         self._thread = threading.Thread(target=self._worker, name="tts-worker", daemon=True)
         self._thread.start()
